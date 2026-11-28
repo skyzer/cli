@@ -16,7 +16,7 @@ import (
 const (
 	maxDepth    = 64
 	maxVector   = 16_384
-	maxResponse = 1 << 20
+	maxResponse = 2 << 20
 )
 
 // Call implements gotd's request encoder and response decoder for one TL method.
@@ -50,14 +50,14 @@ func (c *Call) Encode(out *bin.Buffer) error {
 
 func (c *Call) Decode(input *bin.Buffer) error {
 	if input.Len() > maxResponse {
-		return fmt.Errorf("Telegram response exceeds 1 MiB")
+		return fmt.Errorf("cannot decode Telegram responses over 2 MiB")
 	}
 	decoded, err := c.schema.readValue(input, c.result, 0)
 	if err != nil {
 		return err
 	}
 	if input.Len() != 0 {
-		return fmt.Errorf("Telegram response has trailing TL data")
+		return fmt.Errorf("unexpected trailing TL response data")
 	}
 	c.Response = decoded
 	return nil
@@ -93,7 +93,7 @@ func (s *Schema) writeObject(out *bin.Buffer, def Definition, arguments json.Raw
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", field.Name, err)
 		}
-		if field.Type == "!X" && result == "X" {
+		if field.Type == tlQuery && result == "X" {
 			result = nested
 		}
 	}
@@ -152,32 +152,37 @@ func (s *Schema) writeValue(out *bin.Buffer, typ string, raw json.RawMessage, de
 			return "", fmt.Errorf("expected a string")
 		}
 		out.PutString(value)
-	case "bytes", "int128", "int256":
-		var encoded string
-		if json.Unmarshal(raw, &encoded) != nil {
-			return "", fmt.Errorf("expected a base64 string")
-		}
-		value, err := base64.StdEncoding.Strict().DecodeString(encoded)
-		if err != nil || (typ == "int128" && len(value) != 16) || (typ == "int256" && len(value) != 32) {
-			return "", fmt.Errorf("invalid TL bytes")
-		}
-		if typ == "bytes" {
-			out.PutBytes(value)
-		} else {
-			out.Put(value)
-		}
-	case "Bool", "true":
+	case tlBytes, tlInt128, tlInt256:
+		return "", writeBinary(out, typ, raw)
+	case tlBool, tlPresence:
 		var value bool
-		if json.Unmarshal(raw, &value) != nil || (typ == "true" && !value) {
+		if json.Unmarshal(raw, &value) != nil || (typ == tlPresence && !value) {
 			return "", fmt.Errorf("expected a TL boolean (omit a false presence flag)")
 		}
-		if typ == "Bool" {
+		if typ == tlBool {
 			out.PutBool(value)
 		}
 	default:
 		return s.writeNamedObject(out, typ, raw, depth)
 	}
 	return "", nil
+}
+
+func writeBinary(out *bin.Buffer, typ string, raw json.RawMessage) error {
+	var encoded string
+	if json.Unmarshal(raw, &encoded) != nil {
+		return fmt.Errorf("expected a base64 string")
+	}
+	value, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || (typ == tlInt128 && len(value) != 16) || (typ == tlInt256 && len(value) != 32) {
+		return fmt.Errorf("invalid TL bytes")
+	}
+	if typ == tlBytes {
+		out.PutBytes(value)
+	} else {
+		out.Put(value)
+	}
+	return nil
 }
 
 func (s *Schema) writeNamedObject(out *bin.Buffer, typ string, raw json.RawMessage, depth int) (string, error) {
@@ -191,10 +196,10 @@ func (s *Schema) writeNamedObject(out *bin.Buffer, typ string, raw json.RawMessa
 	}
 	delete(fields, "_")
 	def, ok := s.constructors[name]
-	if typ == "!X" {
+	if typ == tlQuery {
 		def, ok = s.methods[name]
 	}
-	if !ok || (typ != "!X" && def.Result != typ) {
+	if !ok || (typ != tlQuery && def.Result != typ) {
 		return "", fmt.Errorf("incompatible TL name %q for %s", name, typ)
 	}
 	args, err := json.Marshal(fields)
@@ -213,7 +218,7 @@ func vectorItem(typ string) (string, bool) {
 
 func (s *Schema) readValue(input *bin.Buffer, typ string, depth int) (any, error) {
 	if depth > maxDepth {
-		return nil, fmt.Errorf("Telegram response exceeds nesting limit")
+		return nil, fmt.Errorf("cannot decode Telegram responses above the nesting limit")
 	}
 	if item, vector := vectorItem(typ); vector {
 		n, err := input.VectorHeader()
@@ -247,17 +252,17 @@ func (s *Schema) readValue(input *bin.Buffer, typ string, depth int) (any, error
 			return nil, fmt.Errorf("invalid TL UTF-8")
 		}
 		return value, err
-	case "bytes":
+	case tlBytes:
 		return input.Bytes()
-	case "int128":
+	case tlInt128:
 		data, err := input.Int128()
 		return data[:], err
-	case "int256":
+	case tlInt256:
 		data, err := input.Int256()
 		return data[:], err
-	case "Bool":
+	case tlBool:
 		return input.Bool()
-	case "true":
+	case tlPresence:
 		return true, nil
 	default:
 		return s.readObject(input, typ, depth)

@@ -88,18 +88,34 @@ $ npx skills add https://github.com/gotd/cli --skill tg
 
 ## Inspect and invoke Telegram RPCs
 
-`tg rpc describe messages.sendMedia --output json` prints the parameters in
-the installed Telegram schema. It also accepts constructor names, for example
-`inputMediaUploadedDocument`. `tg rpc invoke --yes help.getConfig '{}'` executes
-a method with the authenticated user session. Arguments use Telegram's TL field
-names. For a field with an abstract TL type, include the concrete constructor
-in the `_` field, for example `{"_":"inputPeerSelf"}`.
+Use the schema compiled into `tg` for local discovery and invocation.
 
-Raw RPCs use the generated methods and types in the installed `gotd/td`
-dependency. With Dependabot version updates enabled, the existing daily Go
-schedule opens dependency update PRs. The next build picks up newly generated
-methods through the same commands. Operations that combine several steps, such as
-uploading and sending a file, can still use the existing `tg upload` command.
+```console
+$ tg rpc list -o json
+$ tg rpc describe messages.sendMedia -o json
+$ tg rpc invoke --yes help.getConfig '{}' -o json
+```
+
+Pass `--schema-cache` to use Telegram Desktop's published TL schema at runtime.
+The first request after a five-minute cache window checks for an update. A
+valid cached schema remains available if that check fails. Newly published
+methods use the same CLI commands when Telegram supports their layer.
+
+```console
+$ tg rpc --schema-cache ~/.cache/tg/api.tl describe messages.getTranscriptionModels -o json
+$ tg rpc --schema-cache ~/.cache/tg/api.tl invoke --yes messages.getTranscriptionModels '{"version":0}' -o json
+```
+
+Arguments use TL field names. Use `{"_":"inputPeerSelf"}` to select a concrete
+constructor for an abstract field. Pass 64-bit integers as decimal strings
+and byte fields as base64. Runtime mode calculates flags from supplied fields.
+Omit false presence flags and flag words such as `flags`.
+
+Raw calls run with the existing user session and require `--yes` because
+they may change Telegram account data. For a source build reusing a session
+created by a release binary, use `tg devices` with the release binary to find
+the current device's public app ID. Pass that ID as `--linked-app-id` in
+runtime mode. Commands such as `tg upload` handle multi-step operations.
 
 ## What you can do
 

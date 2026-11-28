@@ -18,7 +18,7 @@ const (
 
 func Refresh(ctx context.Context, path string) (*Schema, error) {
 	return refresh(ctx, path, time.Now(), func(ctx context.Context) ([]byte, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceURL, http.NoBody)
 		if err != nil {
 			return nil, err
 		}
@@ -30,9 +30,9 @@ func Refresh(ctx context.Context, path string) (*Schema, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("Telegram Desktop schema returned HTTP %d", resp.StatusCode)
+			return nil, fmt.Errorf("fetch Telegram Desktop schema: HTTP %d", resp.StatusCode)
 		}
 		return readBounded(resp.Body)
 	})
@@ -67,17 +67,17 @@ func refresh(ctx context.Context, path string, now time.Time, fetch func(context
 func readBounded(reader io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, maxSchema+1))
 	if err == nil && len(data) > maxSchema {
-		return nil, fmt.Errorf("Telegram schema exceeds 2 MiB")
+		return nil, fmt.Errorf("cannot read Telegram schemas over 2 MiB")
 	}
 	return data, err
 }
 
 func readCache(path string) (*Schema, time.Time) {
-	file, err := os.Open(path)
+	file, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return nil, time.Time{}
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSchema {
 		return nil, time.Time{}
@@ -94,14 +94,14 @@ func readCache(path string) (*Schema, time.Time) {
 }
 
 func writeCache(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".telegram-api-")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	_, writeErr := file.Write(data)
 	closeErr := file.Close()
 	if writeErr != nil {

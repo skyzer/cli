@@ -33,8 +33,17 @@ type Schema struct {
 	ids          map[uint32]Definition
 }
 
+const (
+	tlQuery    = "!X"
+	tlBytes    = "bytes"
+	tlBool     = "Bool"
+	tlPresence = "true"
+	tlInt128   = "int128"
+	tlInt256   = "int256"
+)
+
 var (
-	layerLine = regexp.MustCompile(`^// LAYER ([0-9]+)$`)
+	layerLine = regexp.MustCompile(`^// LAYER (\d+)$`)
 	tlName    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?$`)
 )
 
@@ -125,7 +134,7 @@ func parseDefinition(line string) (Definition, error) {
 			}
 			field.flag, field.bit, field.Type = flag, uint32(1)<<value, optional
 		}
-		if !validType(field.Type) || (field.flag == "" && field.Type == "true") {
+		if !validType(field.Type) || (field.flag == "" && field.Type == tlPresence) {
 			return Definition{}, fmt.Errorf("invalid type for %s", field.Name)
 		}
 		seen[key] = field.Type
@@ -138,7 +147,7 @@ func validType(value string) bool {
 	for strings.HasPrefix(value, "Vector<") && strings.HasSuffix(value, ">") {
 		value = value[7 : len(value)-1]
 	}
-	return value == "#" || value == "!X" || tlName.MatchString(value)
+	return value == "#" || value == tlQuery || tlName.MatchString(value)
 }
 
 func (s *Schema) Names() []string {
